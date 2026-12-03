@@ -22,7 +22,7 @@ the components and data flows, see the [architecture diagram](architecture.png) 
   async I/O, so a new async library was written.
 - IoT Open's GitHub organisation (node-red-lynx, go-lynx, react-lynx, grafana-datasource-lynx, …) has nothing for
   Home Assistant.
-- Nothing in HACS default (`hacs/default/integration`) matches "iotopen" or "lynx".
+- Before this integration, nothing in HACS default (`hacs/default/integration`) matched "iotopen" or "lynx".
 - `home-assistant.io/integrations/iotopen` does not exist.
 
 ## Code layout
@@ -260,11 +260,8 @@ This follows the same pattern as IoT Open's own web dashboards:
    - If the integration moves to Home Assistant core, remove the local images and add them to
      `home-assistant/brands` instead.
    - Vector sources for the icon and the label badge are in `docs/brand/`.
-6. **HACS default**:
-   - Public repository with description and topics (`home-assistant`, `hacs`, `iot-open`): done.
-   - At least one GitHub release: done (`v0.3.1`).
-   - hassfest and the HACS action green, including the brands check: done.
-   - Then a PR to `hacs/default` adding the repository to the `integration` file (alphabetically).
+6. **HACS default**: done. The repository is in the HACS default list (`hacs/default`, `integration`), so users
+   find it by searching for IoT Open in HACS; no custom repository is needed.
 7. **Features**:
    - `number` (topic_write without on/off) and `select` on the import side.
    - History import via `v3beta/log` into long-term statistics.

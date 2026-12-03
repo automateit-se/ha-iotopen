@@ -25,11 +25,8 @@ Connects [IoT Open](https://iotopen.se) (Lynx) and Home Assistant in both direct
 
 ### HACS (recommended)
 
-1. In HACS, go to *⋮ → Custom repositories*, add `https://github.com/automateit-se/ha-iotopen` and choose the
-   type *Integration*. This step is needed until the integration is in the HACS default list; before that, the
-   first button above only shows "Repository not found".
-2. Click the first button above, or search for **IoT Open** in HACS. Install it and restart Home Assistant.
-3. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
+1. Search for **IoT Open** in HACS, or click the first button above. Install it and restart Home Assistant.
+2. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
 
 ### Manual
 
