@@ -5,6 +5,13 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.9.1
+
+### Documentation
+
+- README: IoT Open is in the HACS default list, so installation starts with searching for IoT Open in HACS. The
+  custom repository step is gone.
+
 ## 0.9.0
 
 ### Mirroring (Home Assistant → IoT Open)
