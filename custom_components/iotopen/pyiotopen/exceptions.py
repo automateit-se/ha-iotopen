@@ -31,11 +31,13 @@ class IoTOpenTwoFactorRequired(IoTOpenError):
 class IoTOpenResponseError(IoTOpenError):
     """The server answered with an unexpected HTTP status."""
 
-    def __init__(self, status: int, message: str, body: object = None) -> None:
-        super().__init__(f"HTTP {status}: {message}")
+    def __init__(self, status: int, message: str, body: object = None, request: str | None = None) -> None:
+        text = f"HTTP {status}: {message}"
+        super().__init__(f"{text} ({request})" if request else text)
         self.status = status
         self.message = message
         self.body = body
+        self.request = request  # e.g. "POST /api/v2/functionx/1001", to tell which call failed
 
 
 class IoTOpenForbiddenError(IoTOpenResponseError):

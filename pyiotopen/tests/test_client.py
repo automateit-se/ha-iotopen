@@ -101,3 +101,12 @@ async def test_files_and_download(client: IoTOpenClient, lynx):
         await client.download_file(sound["hash"], max_bytes=4)
     with pytest.raises(IoTOpenNotFoundError):
         await client.download_file("0" * 64)
+
+
+async def test_error_names_the_request(client: IoTOpenClient):
+    # the fake server only reads functions: a POST is refused, like an unexpected server error would be
+    with pytest.raises(IoTOpenResponseError) as err:
+        await client.create_function(1001, "switch", {"name": "x"})
+    assert err.value.request == "POST /api/v2/functionx/1001"
+    assert str(err.value).startswith(f"HTTP {err.value.status}: ")
+    assert str(err.value).endswith("(POST /api/v2/functionx/1001)")

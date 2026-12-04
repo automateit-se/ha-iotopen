@@ -148,6 +148,20 @@ This follows the same pattern as IoT Open's own web dashboards:
   (`…/onoff`, `…/volume` …) are resolved with `entity_for_topic` and `topic_suffix`. The state follows HA's
   confirmation, not the command. Command handling never raises; failures are logged.
 - The initial mirror sync runs as a background task, so it does not delay Home Assistant start-up.
+- **One failing object never stops the mirror.** Each device and function call in a sync goes through
+  `_isolated`: an IoT Open error (e.g. HTTP 500) skips that object, records it in `failures` (diagnostics) and the
+  sync goes on; the next try is a minute later. Authentication, permission (403) and connection errors still abort
+  the whole sync, since they hit every object alike. Values are published for all labelled entities, also those
+  whose function could not be created yet (harmless). This was learned the hard way: one object IoT Open answered
+  500 for made every sync fail, nothing was ever tracked after a restart, and mirroring stopped for days unnoticed.
+- **Values flow from the cache at start-up.** What a successful sync mirrored is saved (used for the offline start
+  of the local broker since 0.7.0). Every start now applies it before the first sync, in the cloud too, so values
+  and commands work even while IoT Open's API answers with errors. The sync replaces it when it succeeds.
+- **Failures surface in Repairs.** A sync that has failed (completely or for some objects) for 15 minutes raises the
+  repair issue `export_failing` with the last error; a successful sync removes it. Errors name the request
+  (`IoTOpenResponseError.request`, e.g. `POST /api/v2/functionx/1001`).
+- **Light levels are debounced like volume** (1 s, last value wins), and a dimmer's on/off topic is only published
+  when it changes, so a fade gives one level instead of one message per step.
 - Excluded domains: `event`, `update`, `camera` and others whose state is not a meaningful value (see
   `EXCLUDED_DOMAINS`).
 - Use a separate IoT Open user for the integration, so the IoT Open log shows who wrote what.

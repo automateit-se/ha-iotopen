@@ -5,6 +5,21 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.9.2
+
+### Fixes
+
+- **One object IoT Open refuses no longer stops all mirroring.** When IoT Open answered an error (for example
+  HTTP 500) for one device or function, every sync failed, and after a restart no values were sent at all, possibly
+  for days. Now that object is skipped and retried every minute, and everything else is synced and sends values.
+- **Values are sent right after a restart**, from what was mirrored last, even before the first sync with IoT Open
+  has worked.
+- **Errors say which request failed**, e.g. `HTTP 500: Internal Server Error (POST /api/v2/functionx/1001)`, and
+  diagnostics list the objects that could not be synced.
+- **A repair message** appears when syncing with IoT Open has failed for 15 minutes, and disappears when it works.
+- **A dimming light sends the level it ends at** (about 1 s after the last change) instead of every step, and its
+  on/off value only when it changes.
+
 ## 0.9.1
 
 ### Documentation

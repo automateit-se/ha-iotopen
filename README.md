@@ -139,6 +139,17 @@ Entities are mapped to IoT Open standard types: `switch` for on/off domains, `di
 `obj/ha/light/<id>`, on/off on `…/onoff`), `door` and `movement` for those binary sensor classes, and `boolean_text`
 for other binary sensors. Domains without a meaningful value (`event`, `update`, `camera`, …) are not mirrored.
 
+A dimming light reports many small steps; its level is sent about 1 s after the last change (the level it ends at),
+and on/off only when it changes.
+
+**When IoT Open answers with errors.** The mirror is synced with IoT Open (devices and functions created, changed or
+deleted) at start-up and whenever labels, entities or devices change. If IoT Open refuses one object, for example
+with *HTTP 500*, that object is skipped and retried every minute; everything else is still synced and sends values.
+The log names the object and the request (`… (POST /api/v2/functionx/<id>)`), and diagnostics list every object that
+could not be synced. After a restart, values of what was mirrored last are sent at once, even before the first sync
+has worked. If syncing keeps failing for 15 minutes, a message appears under *Settings → Repairs*; it disappears by
+itself when a sync works again.
+
 ### Media players
 
 A media player (for example a Sonos speaker or an AV receiver) becomes several functions on the same IoT Open device. The topics start

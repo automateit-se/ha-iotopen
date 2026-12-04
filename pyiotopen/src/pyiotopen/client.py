@@ -156,14 +156,15 @@ class IoTOpenClient:
                 message = str(body.get("message") or body.get("error") or "")
             elif isinstance(body, str):
                 message = body[:200]
-            message = message or f"{method} {path} failed"
+            message = message or "request failed"
+            request = f"{method} {path}"
             if status == 401:
-                raise IoTOpenAuthError(message)
+                raise IoTOpenAuthError(f"{message} ({request})")
             if status == 403:
-                raise IoTOpenForbiddenError(status, message, body)
+                raise IoTOpenForbiddenError(status, message, body, request)
             if status == 404:
-                raise IoTOpenNotFoundError(status, message, body)
-            raise IoTOpenResponseError(status, message, body)
+                raise IoTOpenNotFoundError(status, message, body, request)
+            raise IoTOpenResponseError(status, message, body, request)
         return body
 
     # ------------------------------------------------------------------ auth
