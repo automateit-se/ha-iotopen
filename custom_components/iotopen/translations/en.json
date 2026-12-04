@@ -158,6 +158,10 @@
     "export_forbidden": {
       "title": "IoT Open: no permission to mirror into {installation}",
       "description": "Home Assistant cannot mirror labelled entities into the IoT Open installation **{installation}** (id {installation_id}). IoT Open answered *HTTP 403: Permission required*.\n\nThe API key or token works, but its IoT Open user is not allowed to create, change or delete devices and functions in this installation.\n\nTo fix it, either:\n- give that user (or its group) a role with write access to devices and functions in the organization that owns [{installation}]({url}), or\n- reconfigure the integration with an API key for a user that already has that access.\n\nHome Assistant tries again after {retry} seconds and keeps trying until it works. This message disappears by itself when mirroring works."
+    },
+    "export_failing": {
+      "title": "IoT Open: mirroring into {installation} keeps failing",
+      "description": "Since {since}, Home Assistant has not been able to sync the mirror with the IoT Open installation **{installation}**. The last error was:\n\n`{error}`\n\nValues of entities that were mirrored before keep being sent, and an object IoT Open refuses is skipped so the others still work. New or changed entities may be missing in IoT Open until the error is gone.\n\nAn error like *HTTP 500* comes from the IoT Open server; the part in brackets names the request. Home Assistant tries again every {retry} seconds, and this message disappears by itself when a sync works. Diagnostics (on the integration's page) list every object that could not be synced."
     }
   }
 }

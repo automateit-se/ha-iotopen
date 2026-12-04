@@ -20,7 +20,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -78,6 +78,7 @@ from .pyiotopen import (
     Function,
     Installation,
     IoTOpenAuthError,
+    IoTOpenConnectionError,
     IoTOpenError,
     IoTOpenForbiddenError,
     StructureEvent,
@@ -94,7 +95,8 @@ if TYPE_CHECKING:
 _LOGGER = logging.getLogger(__name__)
 
 RECONCILE_DEBOUNCE = 2.0
-VOLUME_DEBOUNCE = 1.0  # a dragged volume slider publishes only its last value
+LEVEL_DEBOUNCE = 1.0  # a dragged volume slider or a dimming light publishes only its last value
+VOLUME_DEBOUNCE = LEVEL_DEBOUNCE
 MEDIA_SCAN_INTERVAL = timedelta(minutes=5)  # files added in HA's media browser show up in ha.media_list
 LABEL_ICON = "iotopen:badge"  # served by frontend/iotopen-icons.js
 LABEL_COLOR = "indigo"  # closest HA palette colour to IoT Open's #0d3e53
@@ -103,6 +105,8 @@ DEVICE_TYPE = "HomeAssistant"
 # a device whose media player has a Play function: Edge Apps find the installation's speakers by this type
 DEVICE_TYPE_AUDIO = "audio"
 ISSUE_EXPORT_FORBIDDEN = "export_forbidden"
+ISSUE_EXPORT_FAILING = "export_failing"
+FAILING_ISSUE_AFTER = timedelta(minutes=15)  # a sync failing this long shows up in Repairs
 RETRY_DELAY = 60.0
 LOCAL_COMMAND_TOPIC = "set/obj/ha/#"  # bare: the edge client's broker has no client id prefix
 LOCAL_QOS = 1  # the edge client's bridge forwards obj/# and set/# with QoS 1
@@ -157,6 +161,9 @@ class IoTOpenExporter:
         self._task: asyncio.Task[Any] | None = None
         self._local_task: asyncio.Task[Any] | None = None
         self.last_error: str | None = None
+        self.failures: dict[str, str] = {}  # object -> error, from the last sync
+        self._failing_since: datetime | None = None
+        self._warned: set[str] = set()  # failures already logged as warnings (repeats go to debug)
         self._media_files: list[str] = []  # audio files in HA's media folder, for ha.media_list
         self._media_list: str | None = None
 
@@ -198,6 +205,15 @@ class IoTOpenExporter:
             self._unsubs.append(self.hub.add_connect_listener(self._publish_all))
         self._unsubs.append(async_track_time_interval(self.hass, self._on_media_scan, MEDIA_SCAN_INTERVAL))
         self.hub.extra_topics.update(structure_topics(self.client_id))
+        # mirror what was mirrored last right away: the functions exist in IoT Open already, so values flow
+        # even when the first sync fails (IoT Open unreachable or answering with errors)
+        cache = await async_load_cache(self.hass, self.hub.entry.entry_id)
+        if cache and (cache.get("installation") or {}).get("id") == self.installation.id:
+            self.exported = self._exported_from_cache(cache)
+            self._track_states()
+            await self._async_update_subscriptions()
+            if not self.local and self.connected:
+                self._publish_all()
         # the first sync talks to IoT Open for every exported entity: never block HA start-up with it
         self._task = self.hub.entry.async_create_background_task(
             self.hass, self.async_reconcile(), "iotopen export initial sync"
@@ -317,9 +333,16 @@ class IoTOpenExporter:
         async with self._lock:
             try:
                 await self._reconcile()
-                self.last_error = None
                 self._clear_forbidden_issue()
                 await self._async_save_cache()
+                if self.failures:
+                    first = next(iter(self.failures.items()))
+                    self.last_error = f"{len(self.failures)} object(s) not synced, e.g. {first[0]}: {first[1]}"
+                    self._note_failure(self.last_error)
+                    self.schedule_reconcile(RETRY_DELAY)
+                else:
+                    self.last_error = None
+                    self._clear_failure()
             except IoTOpenAuthError:
                 self.last_error = "auth"
                 self.hub._start_reauth()  # noqa: SLF001
@@ -333,6 +356,7 @@ class IoTOpenExporter:
             except IoTOpenError as err:
                 self.last_error = str(err)
                 _LOGGER.warning("IoT Open export failed, retrying later: %s", err)
+                self._note_failure(str(err))
                 self.schedule_reconcile(RETRY_DELAY)
 
     async def _async_save_cache(self) -> None:
@@ -357,17 +381,72 @@ class IoTOpenExporter:
         can be reached again, and the normal start takes over.
         """
         self._ensure_label()
-        self.exported = {
-            entity_id: [FunctionSpec(entity_id, str(f.get("type", "")), dict(f.get("meta") or {})) for f in fns]
-            for entity_id, fns in (cache.get("exported") or {}).items()
-            if isinstance(fns, list)
-        }
+        self.exported = self._exported_from_cache(cache)
         self.last_error = "offline"
         self._track_states()
         if self.local:
             self._local_task = self.hub.entry.async_create_background_task(
                 self.hass, self._async_start_local(), "iotopen export local mqtt (offline)"
             )
+
+    @staticmethod
+    def _exported_from_cache(cache: dict[str, Any]) -> dict[str, list[FunctionSpec]]:
+        return {
+            entity_id: [FunctionSpec(entity_id, str(f.get("type", "")), dict(f.get("meta") or {})) for f in fns]
+            for entity_id, fns in (cache.get("exported") or {}).items()
+            if isinstance(fns, list)
+        }
+
+    @property
+    def _failing_issue_id(self) -> str:
+        return f"{ISSUE_EXPORT_FAILING}_{self.hub.entry.entry_id}"
+
+    @callback
+    def _note_failure(self, error: str) -> None:
+        """The sync failed (completely or for some objects): tell the user in Repairs once it lasts."""
+        now = dt_util.utcnow()
+        if self._failing_since is None:
+            self._failing_since = now
+            return
+        if now - self._failing_since < FAILING_ISSUE_AFTER:
+            return
+        ir.async_create_issue(
+            self.hass,
+            DOMAIN,
+            self._failing_issue_id,
+            is_fixable=False,
+            severity=ir.IssueSeverity.WARNING,
+            translation_key=ISSUE_EXPORT_FAILING,
+            translation_placeholders={
+                "installation": self.installation.name,
+                "since": dt_util.as_local(self._failing_since).strftime("%Y-%m-%d %H:%M"),
+                "error": error[:300],
+                "retry": str(int(RETRY_DELAY)),
+            },
+        )
+
+    @callback
+    def _clear_failure(self) -> None:
+        self._failing_since = None
+        self._warned.clear()
+        ir.async_delete_issue(self.hass, DOMAIN, self._failing_issue_id)
+
+    async def _isolated[T](self, what: str, call: Awaitable[T]) -> T | None:
+        """Run one IoT Open call for one object; a server error skips that object instead of the whole sync.
+
+        Authentication, permission and connection problems still abort the sync: they hit every object alike.
+        """
+        try:
+            return await call
+        except (IoTOpenAuthError, IoTOpenConnectionError, IoTOpenForbiddenError):
+            raise
+        except IoTOpenError as err:
+            self.failures[what] = str(err)
+            key = f"{what}|{err}"
+            log = _LOGGER.debug if key in self._warned else _LOGGER.warning
+            self._warned.add(key)
+            log("IoT Open: could not sync %s, skipping it until the next try: %s", what, err)
+            return None
 
     @property
     def _forbidden_issue_id(self) -> str:
@@ -416,6 +495,7 @@ class IoTOpenExporter:
         self.hub.entry.async_create_background_task(self.hass, _scan(), "iotopen media scan")
 
     async def _reconcile(self) -> None:
+        self.failures = {}
         await self.async_refresh_media()
         client = self.hub.client
         iid = self.installation.id
@@ -451,18 +531,22 @@ class IoTOpenExporter:
                 source,
                 source_id,
             )
+            what = f"device {meta['name']}"
             existing = own_devs.pop(ha_device_id, [])
             if existing:
                 keep, *dupes = existing
                 for dupe in dupes:
-                    await client.delete_device(iid, dupe.id)
+                    await self._isolated(what, client.delete_device(iid, dupe.id))
                 wanted_dev = desired_device_meta(keep.meta, meta)
                 if meta_differs(keep.meta, wanted_dev):
-                    keep = await client.update_device(keep, meta={**keep.meta, **wanted_dev})
+                    updated = await self._isolated(what, client.update_device(keep, meta={**keep.meta, **wanted_dev}))
+                    keep = updated or keep
                 device_map[ha_device_id] = keep.id
                 device_objs[keep.id] = keep
             else:
-                created = await client.create_device(iid, DEVICE_TYPE, meta)
+                created = await self._isolated(what, client.create_device(iid, DEVICE_TYPE, meta))
+                if created is None:
+                    continue  # its functions are created without a device for now, and moved once it exists
                 device_map[ha_device_id] = created.id
                 device_objs[created.id] = created
                 _LOGGER.info("IoT Open: created device %s for %s", created.id, meta["name"])
@@ -497,7 +581,9 @@ class IoTOpenExporter:
                 media_list=self._media_list,
             )
             for spec in specs:
-                await self._sync_function(own_fns.pop((entity_id, spec.part), []), spec)
+                # a failing function is skipped (and retried); its values are still published, which is
+                # harmless when it does not exist yet
+                await self._isolated(spec.key, self._sync_function(own_fns.pop((entity_id, spec.part), []), spec))
             exported[entity_id] = specs
 
         # ---- device type: "audio" for a device with a Play function. A type set by hand in IoT Open is left alone.
@@ -509,13 +595,15 @@ class IoTOpenExporter:
         for dev_id, dev in device_objs.items():
             want_type = DEVICE_TYPE_AUDIO if dev_id in audio_devices else DEVICE_TYPE
             if dev.type in (DEVICE_TYPE, DEVICE_TYPE_AUDIO) and dev.type != want_type:
-                await client.update_device(dev, type_=want_type)
-                _LOGGER.info("IoT Open: device %s is now of type %s", dev_id, want_type)
+                if await self._isolated(f"device {dev_id}", client.update_device(dev, type_=want_type)):
+                    _LOGGER.info("IoT Open: device %s is now of type %s", dev_id, want_type)
 
         # ---- remove what is no longer labelled (or no longer supported by a media player)
         for (entity_id, part), fns in own_fns.items():
             for fn in fns:
-                await client.delete_function(iid, fn.id)
+                await self._isolated(f"function {fn.id}", client.delete_function(iid, fn.id))
+                if f"function {fn.id}" in self.failures:
+                    continue
                 _LOGGER.info(
                     "IoT Open: deleted function %s (%s%s no longer exported)",
                     fn.id,
@@ -524,27 +612,31 @@ class IoTOpenExporter:
                 )
         for devs in own_devs.values():
             for dev in devs:
-                await client.delete_device(iid, dev.id)
+                await self._isolated(f"device {dev.id}", client.delete_device(iid, dev.id))
 
         before = {s.key for specs in self.exported.values() for s in specs}
         newly = {s.entity_id for specs in exported.values() for s in specs if s.key not in before}
         self.exported = exported
         self._track_states()
+        await self._async_update_subscriptions()
+        for entity_id in newly:
+            self._publish(entity_id, self.hass.states.get(entity_id), force=True)
+
+    async def _async_update_subscriptions(self) -> None:
+        """Subscribe to the command topics of what is exported (cloud) and the structure events."""
         self.hub.extra_topics = {
             t for t in self.hub.extra_topics if not t.startswith(f"{self.client_id}/set/obj/ha/")
         }
         if not self.local:  # locally one wildcard subscription on the edge broker covers all commands
             self.hub.extra_topics |= {
                 full_topic(self.client_id, t)
-                for specs in exported.values()
+                for specs in self.exported.values()
                 for s in specs
                 for t in (s.topic_write, s.meta.get("topic_write_onoff"))
                 if t
             }
         self.hub.extra_topics.update(structure_topics(self.client_id))
         await self.hub.async_update_subscriptions()
-        for entity_id in newly:
-            self._publish(entity_id, self.hass.states.get(entity_id), force=True)
 
     async def _sync_function(self, existing: list[Function], spec: FunctionSpec) -> None:
         """Create the function, or update the one we own (and drop duplicates)."""
@@ -614,7 +706,7 @@ class IoTOpenExporter:
                     continue
                 topic = spec.topic_read
                 if domain == MEDIA_PLAYER and spec.part == PART_VOLUME and not force:
-                    self._debounce_volume(topic, converted, timestamp)
+                    self._debounce_level(topic, converted, timestamp)
                     continue
                 if not force and self._last_sent.get(topic) == converted:
                     continue  # attribute updates (position, artwork ...) must not fill the history
@@ -630,11 +722,17 @@ class IoTOpenExporter:
                 continue
             onoff_topic = spec.meta.get("topic_read_onoff")
             if onoff_topic:  # dimmer: level on topic_read, 1/0 on topic_read_onoff
+                # a light dims in many small steps: send the level it ends at, and on/off only when it changes
                 level = dimmer_level(state.state, attrs)
                 if level is not None:
-                    self._send(spec.topic_read, (level, ""), timestamp)
+                    if force:
+                        if cancel := self._volume_timers.pop(spec.topic_read, None):
+                            cancel()
+                        self._send(spec.topic_read, (level, ""), timestamp)
+                    else:
+                        self._debounce_level(spec.topic_read, (level, ""), timestamp)
                 converted = export_value(domain, state.state)
-                if converted is not None:
+                if converted is not None and (force or self._last_sent.get(onoff_topic) != converted):
                     self._send(onoff_topic, converted, timestamp)
             else:
                 converted = export_value(domain, state.state)
@@ -642,8 +740,8 @@ class IoTOpenExporter:
                     self._send(spec.topic_read, converted, timestamp)
 
     @callback
-    def _debounce_volume(self, topic: str, converted: tuple[Any, str], timestamp: float) -> None:
-        """Publish a volume ``VOLUME_DEBOUNCE`` s after the last change (the last value wins)."""
+    def _debounce_level(self, topic: str, converted: tuple[Any, str], timestamp: float) -> None:
+        """Publish a volume or light level ``LEVEL_DEBOUNCE`` s after the last change (the last value wins)."""
         cancel = self._volume_timers.pop(topic, None)
         if cancel is None and self._last_sent.get(topic) == converted:
             return  # unchanged and nothing pending
@@ -656,7 +754,7 @@ class IoTOpenExporter:
             if self.connected and self._last_sent.get(topic) != converted:
                 self._send(topic, converted, timestamp)
 
-        self._volume_timers[topic] = async_call_later(self.hass, VOLUME_DEBOUNCE, _fire)
+        self._volume_timers[topic] = async_call_later(self.hass, LEVEL_DEBOUNCE, _fire)
 
     @callback
     def _send(self, topic: str, converted: tuple[Any, str], timestamp: float) -> None:
@@ -739,6 +837,7 @@ class IoTOpenExporter:
             "label": self.label_name,
             "allow_control": self.allow_control,
             "include_categorized": self.include_categorized,
+            "failures": dict(self.failures),
             "media_files": len(self._media_files),
             "transport": self.transport,
             "exported": {

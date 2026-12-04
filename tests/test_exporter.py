@@ -24,6 +24,7 @@ from custom_components.iotopen.pyiotopen import (
     Function,
     IoTOpenConnectionError,
     IoTOpenForbiddenError,
+    IoTOpenResponseError,
 )
 from homeassistant.config_entries import ConfigEntryState
 from homeassistant.const import EntityCategory
@@ -908,3 +909,126 @@ async def test_device_type_set_in_iot_open_is_kept(
     config_entry.runtime_data.exporter.schedule_reconcile(0)
     await _later(hass, 1)
     assert _own_device(lynx)["type"] == "speaker"
+
+
+def _labelled(hass: HomeAssistant, label_id: str, domain: str, object_id: str) -> str:
+    ent_reg = er.async_get(hass)
+    entry = ent_reg.async_get_or_create(domain, "demo", object_id, suggested_object_id=object_id)
+    ent_reg.async_update_entity(entry.entity_id, labels={label_id})
+    return entry.entity_id
+
+
+def _server_error_for(export_client: MagicMock, entity_id: str) -> Any:
+    """Make creating the function of ``entity_id`` fail with HTTP 500; returns the original side effect."""
+    original = export_client.create_function.side_effect
+
+    def create(iid: int, type_: str, meta: dict[str, str], protected_meta: Any = None) -> Any:
+        if meta.get("ha.entity_id") == entity_id:
+            raise IoTOpenResponseError(500, "Internal Server Error", None, f"POST /api/v2/functionx/{iid}")
+        return original(iid, type_, meta, protected_meta)
+
+    export_client.create_function.side_effect = create
+    return original
+
+
+async def test_one_failing_function_does_not_stop_the_others(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+    lynx: LynxData,
+) -> None:
+    """A server error for one entity skips that entity; the rest is mirrored and sends values."""
+    label_id = _label(hass)
+    bad = _labelled(hass, label_id, "switch", "bad")
+    good = _labelled(hass, label_id, "switch", "good")
+    hass.states.async_set(bad, "off")
+    hass.states.async_set(good, "off")
+    original = _server_error_for(export_client, bad)
+    mqtt = await _setup(hass, config_entry, mock_mqtt)
+
+    mirrored = {f["meta"].get("ha.entity_id") for f in lynx.functions[IID]}
+    assert good in mirrored and bad not in mirrored
+    exporter = config_entry.runtime_data.exporter
+    assert "(POST /api/v2/functionx/1001)" in exporter.failures[bad]
+    assert exporter.last_error.startswith("1 object(s) not synced")
+
+    hass.states.async_set(good, "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [p["value"] for t, p in mqtt.published if t == f"{CLIENT_ID}/obj/ha/switch/good"][-1] == 1
+
+    # the server recovers: the next retry creates the skipped function
+    export_client.create_function.side_effect = original
+    await _later(hass, 61)
+    assert bad in {f["meta"].get("ha.entity_id") for f in lynx.functions[IID]}
+    assert exporter.failures == {} and exporter.last_error is None
+
+
+async def test_values_flow_from_the_cache_when_the_sync_fails(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+    freezer: Any,
+) -> None:
+    """After a restart, values of what was mirrored before are sent even if IoT Open answers with errors."""
+    lamp = _labelled(hass, _label(hass), "switch", "lamp")
+    hass.states.async_set(lamp, "off")
+    await _setup(hass, config_entry, mock_mqtt)  # a good sync saves what is mirrored
+
+    export_client.functions.side_effect = IoTOpenResponseError(
+        500, "Internal Server Error", None, "GET /api/v2/functionx/1001"
+    )
+    assert await hass.config_entries.async_reload(config_entry.entry_id)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    mqtt = mock_mqtt.instances[-1]
+    exporter = config_entry.runtime_data.exporter
+    assert exporter.last_error.startswith("HTTP 500")
+    assert f"{CLIENT_ID}/set/obj/ha/switch/lamp" in mqtt.subscriptions
+
+    hass.states.async_set(lamp, "on")
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [p["value"] for t, p in mqtt.published if t == f"{CLIENT_ID}/obj/ha/switch/lamp"][-1] == 1
+
+    # no repair at first; one after 15 minutes of failing; gone once a sync works again
+    issue_id = f"export_failing_{config_entry.entry_id}"
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+    for _ in range(17):
+        freezer.tick(timedelta(seconds=61))
+        await _later(hass, 0)
+    issue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
+    assert issue is not None and "GET /api/v2/functionx/1001" in issue.translation_placeholders["error"]
+    export_client.functions.side_effect = lambda iid, **_: []
+    freezer.tick(timedelta(seconds=61))
+    await _later(hass, 0)
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_dimming_light_sends_the_level_it_ends_at(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+) -> None:
+    light = _labelled(hass, _label(hass), "light", "living")
+    attrs = {"supported_color_modes": ["brightness"], "brightness": 25}
+    hass.states.async_set(light, "on", attrs)
+    mqtt = await _setup(hass, config_entry, mock_mqtt)
+    level_topic = f"{CLIENT_ID}/obj/ha/light/living"
+    onoff_topic = f"{level_topic}/onoff"
+    before = len(mqtt.published)
+
+    for brightness in range(40, 240, 20):  # a fade: ten steps within a second
+        hass.states.async_set(light, "on", {**attrs, "brightness": brightness})
+        await hass.async_block_till_done()
+    new = mqtt.published[before:]
+    assert not [p for t, p in new if t in (level_topic, onoff_topic)]  # still on: nothing new yet
+
+    await _later(hass, 2)
+    new = mqtt.published[before:]
+    assert [p["value"] for t, p in new if t == level_topic] == [86]  # 220/255
+    assert not [p for t, p in new if t == onoff_topic]
+
+    hass.states.async_set(light, "off", {"supported_color_modes": ["brightness"]})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert [p["value"] for t, p in mqtt.published[before:] if t == onoff_topic] == [0]
