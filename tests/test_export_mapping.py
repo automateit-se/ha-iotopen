@@ -404,6 +404,25 @@ def test_media_player_source():
     assert media_command("source", " ") is None
 
 
+def test_text_without_emoji():
+    from custom_components.iotopen.export_mapping import device_meta, iot_text, match_source
+
+    assert iot_text("Rainy day 🌧️ jazz") == "Rainy day jazz"
+    assert iot_text("Party 🎉🎈") == "Party"
+    assert iot_text("Kök – “Café” ° ñ") == "Kök – “Café” ° ñ"  # these are fine as they are
+    # names, source lists and values never carry emoji to IoT Open
+    attrs = {"supported_features": 2048, "source": "Party 🎉", "source_list": ["TV", "Party 🎉", "Rainy day 🌧️ jazz"]}
+    source = _specs(attrs)["source"]
+    assert source.meta["ha.source_list"] == '["TV", "Party", "Rainy day jazz"]'
+    from custom_components.iotopen.export_mapping import media_value
+
+    assert media_value("source", "on", attrs) == ("Party", "")
+    assert match_source("Rainy day jazz", attrs["source_list"]) == "Rainy day 🌧️ jazz"
+    assert match_source("CD", attrs["source_list"]) == "CD"
+    assert function_spec("switch.x", "Lamp ✨🛋️", {}, "src").meta["name"] == "Lamp ✨"
+    assert device_meta("Speaker 🔊", None, None, "abc", "src")["name"] == "Speaker"
+
+
 def test_press_value():
     from datetime import UTC, datetime, timedelta
 

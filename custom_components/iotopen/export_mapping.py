@@ -134,6 +134,33 @@ TWO_STATE_CONTROL = {"lock", "cover", "valve"}
 _SAFE = re.compile(r"[^a-z0-9_]+")
 
 
+# IoT Open answers HTTP 500 when a meta value holds a character outside the Basic Multilingual Plane
+# (most emoji, e.g. a Sonos favourite called "Cozy dinner 🍷"), so those are left out of everything sent there.
+# U+200D and U+FE0F only glue emoji together and go with them.
+_NOT_STORABLE = re.compile("[\U00010000-\U0010FFFF\u200d\ufe0f]")
+_SPACES = re.compile(r"\s{2,}")
+
+
+def iot_text(text: str) -> str:
+    """``text`` without the characters IoT Open cannot store; spaces they leave behind are tidied up."""
+    if not _NOT_STORABLE.search(text):
+        return text
+    return _SPACES.sub(" ", _NOT_STORABLE.sub("", text)).strip()
+
+
+def clean_meta(meta: dict[str, str]) -> dict[str, str]:
+    """Meta with every value passed through :func:`iot_text`."""
+    return {key: iot_text(value) for key, value in meta.items()}
+
+
+def match_source(value: str, sources: Iterable[Any]) -> str:
+    """The player's own source name for ``value``, which IoT Open may hold without its emoji."""
+    for source in sources:
+        if iot_text(str(source)) == value:
+            return str(source)
+    return value
+
+
 @dataclass(slots=True, frozen=True)
 class FunctionSpec:
     """Desired IoT Open function for one HA entity."""
@@ -141,6 +168,9 @@ class FunctionSpec:
     entity_id: str
     type: str
     meta: dict[str, str] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "meta", clean_meta(self.meta))  # frozen
 
     @property
     def topic_read(self) -> str:
@@ -471,7 +501,7 @@ def _media_spec(
         type_ = "text"
     elif part == PART_SOURCE:
         type_ = "text"
-        sources = [str(x) for x in attributes.get("source_list") or []]
+        sources = [iot_text(str(x)) for x in attributes.get("source_list") or []]
         listed = json.dumps(sources, ensure_ascii=False)
         while sources and len(listed) > SOURCE_LIST_MAX:
             sources.pop()
@@ -533,7 +563,7 @@ def function_specs(
     ]
     for spec in specs:
         if spec.part == PART_PLAY and media_list:
-            spec.meta[META_MEDIA_LIST] = media_list
+            spec.meta[META_MEDIA_LIST] = iot_text(media_list)
     return specs
 
 
@@ -582,7 +612,7 @@ def media_value(part: str, state: str | None, attributes: dict[str, Any]) -> tup
         except (TypeError, ValueError):
             return None
     if part == PART_SOURCE:
-        source = str(attributes.get("source") or "").strip()
+        source = iot_text(str(attributes.get("source") or "")).strip()
         return (_shorten(source, 255), "") if source else None
     if part == PART_PLAY:
         # what is playing, as it would be sent (a file in "My media" by its name); empty when nothing is
@@ -762,7 +792,7 @@ def device_meta(
         meta["manufacturer"] = manufacturer
     if model:
         meta["model"] = model
-    return meta
+    return clean_meta(meta)
 
 
 def meta_differs(current: dict[str, str], wanted: dict[str, str]) -> bool:

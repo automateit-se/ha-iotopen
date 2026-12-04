@@ -50,6 +50,7 @@ from .export_mapping import (
     META_PART,
     ONOFF_SUFFIX,
     PART_PLAY,
+    PART_SOURCE,
     PART_VOLUME,
     PRESS_DOMAINS,
     FunctionSpec,
@@ -67,6 +68,7 @@ from .export_mapping import (
     entity_parts,
     has_parts,
     is_parts_active,
+    match_source,
     part_command,
     part_value,
     meta_differs,
@@ -810,7 +812,9 @@ class IoTOpenExporter:
         spec = next((s for s in self.exported.get(entity_id or "", []) if s.part == part), None)
         if entity_id is None or spec is None or spec.topic_write is None:
             return
-        if spec.part:
+        if spec.part == PART_SOURCE and isinstance(event.value, str) and (state := self.hass.states.get(entity_id)):
+            call = part_command(entity_id, spec.part, match_source(event.value.strip(), state.attributes.get("source_list") or []))
+        elif spec.part:
             call = part_command(entity_id, spec.part, event.value)
         elif spec.meta.get("topic_read_onoff") and suffix != ONOFF_SUFFIX:
             call = dimmer_command(event.value)  # level 0-100

@@ -150,6 +150,9 @@ could not be synced. After a restart, values of what was mirrored last are sent 
 has worked. If syncing keeps failing for 15 minutes, a message appears under *Settings → Repairs*; it disappears by
 itself when a sync works again.
 
+IoT Open cannot store most emoji, so they are left out of names, lists and values sent there: a Sonos favourite
+called "Rainy day 🌧️" is "Rainy day" in IoT Open, and sending "Rainy day" to the source function selects it.
+
 ### Media players
 
 A media player (for example a Sonos speaker or an AV receiver) becomes several functions on the same IoT Open device. The topics start
