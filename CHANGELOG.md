@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.9.3
+
+### Fixes
+
+- **Emoji are left out of what is sent to IoT Open.** IoT Open answers HTTP 500 when a name or another text holds
+  most emoji, so for example a speaker's source function was never updated when one of its favourites was called
+  "Rainy day 🌧️". Names, source lists and values are now sent without such characters, and a source chosen from
+  IoT Open ("Rainy day") is matched to the player's own name again.
+
 ## 0.9.2
 
 ### Fixes

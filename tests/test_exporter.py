@@ -644,6 +644,29 @@ async def test_media_player_source(
     assert calls[0].data == {"entity_id": PLAYER, "source": "CD"}
 
 
+async def test_media_player_source_with_emoji(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+    lynx: LynxData,
+) -> None:
+    """IoT Open cannot store emoji: they are left out, and a command finds the player's own name again."""
+    _player(hass, _label(hass), FEATURES | 2048)
+    sources = ["TV", "Rainy day 🌧️ jazz"]
+    hass.states.async_set(
+        PLAYER, "on", {**PLAYING, "supported_features": FEATURES | 2048, "source": sources[1], "source_list": sources}
+    )
+    mqtt = await _setup(hass, config_entry, mock_mqtt)
+    assert _own_functions(lynx)["source"]["meta"]["ha.source_list"] == '["TV", "Rainy day jazz"]'
+    assert _published(mqtt, "source")[-1]["value"] == "Rainy day jazz"
+
+    calls = async_mock_service(hass, "media_player", "select_source")
+    mqtt.push(f"{CLIENT_ID}/set/obj/ha/media_player/living_room/source", {"value": "Rainy day jazz"})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert calls[0].data == {"entity_id": PLAYER, "source": "Rainy day 🌧️ jazz"}
+
+
 async def test_button_press_is_sent_once(
     hass: HomeAssistant,
     config_entry: MockConfigEntry,
