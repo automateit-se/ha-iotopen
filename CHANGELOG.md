@@ -5,6 +5,8 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.9.4
+
 ### Documentation
 
 - **Installation is easier to follow:** what you need, two clearly separate ways to install, and a short quick start.
