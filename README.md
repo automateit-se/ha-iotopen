@@ -26,7 +26,9 @@ Connects [IoT Open](https://iotopen.se) (Lynx) and Home Assistant in both direct
 **You need:** Home Assistant 2025.2 or later with [HACS](https://hacs.xyz/docs/use/), and an IoT Open user (an API key
 is easiest) with access to the installations you want to connect.
 
-### With HACS (recommended)
+There are two ways to install it. Choose **one**: HACS (recommended) or by hand.
+
+### Option 1: with HACS (recommended)
 
 1. Click the first button above, or open HACS and search for **IoT Open**. Click *Download*.
 2. Restart Home Assistant (*Settings → System → Restart*).
@@ -34,9 +36,9 @@ is easiest) with access to the installations you want to connect.
 
 HACS also tells you when a new version is out, and updating is one click.
 
-### Without HACS
+### Option 2: by hand, without HACS
 
-Only needed if you do not use HACS:
+Use this only if you do not have HACS:
 
 1. Download `iotopen.zip` from the [latest release](https://github.com/automateit-se/ha-iotopen/releases/latest).
 2. Unpack it into `/config/custom_components/iotopen/` (for example with the *Samba share* or *Studio Code Server*
