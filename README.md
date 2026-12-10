@@ -23,17 +23,36 @@ Connects [IoT Open](https://iotopen.se) (Lynx) and Home Assistant in both direct
 
 ## Installation
 
-### HACS (recommended)
+**You need:** Home Assistant 2025.2 or later with [HACS](https://hacs.xyz/docs/use/), and an IoT Open user (an API key
+is easiest) with access to the installations you want to connect.
 
-1. Search for **IoT Open** in HACS, or click the first button above. Install it and restart Home Assistant.
-2. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
+### With HACS (recommended)
 
-### Manual
+1. Click the first button above, or open HACS and search for **IoT Open**. Click *Download*.
+2. Restart Home Assistant (*Settings → System → Restart*).
+3. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
 
-Copy `custom_components/iotopen` to `/config/custom_components/iotopen` and restart.
+HACS also tells you when a new version is out, and updating is one click.
+
+### Without HACS
+
+Only needed if you do not use HACS:
+
+1. Download `iotopen.zip` from the [latest release](https://github.com/automateit-se/ha-iotopen/releases/latest).
+2. Unpack it into `/config/custom_components/iotopen/` (for example with the *Samba share* or *Studio Code Server*
+   add-on), so that `manifest.json` ends up in that folder.
+3. Restart Home Assistant and add the integration as in step 3 above.
+
+Updates are done the same way, by hand.
 
 There are no compiled dependencies, so it runs fine on Home Assistant OS on a Raspberry Pi. The async client
 library [`pyiotopen`](pyiotopen/) (pure Python on top of `aiohttp`) is bundled inside the integration.
+
+### Quick start
+
+After setup, IoT Open's functions show up as entities in Home Assistant. To send something from Home Assistant to
+IoT Open, choose the installation under *Configure → Mirror Home Assistant into installation*, then put the label
+**IoT Open** on a device or entity (in its settings, *Labels*). It appears in IoT Open within a few seconds.
 
 ## Setup
 

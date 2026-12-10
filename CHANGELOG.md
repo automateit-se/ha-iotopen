@@ -5,6 +5,11 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+### Documentation
+
+- **Installation is easier to follow:** what you need, HACS step by step, manual install from the release zip
+  only for those without HACS, and a short quick start.
+
 ## 0.9.3
 
 ### Fixes
