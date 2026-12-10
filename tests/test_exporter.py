@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import time
 from datetime import timedelta
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -1055,3 +1056,79 @@ async def test_dimming_light_sends_the_level_it_ends_at(
     hass.states.async_set(light, "off", {"supported_color_modes": ["brightness"]})
     await hass.async_block_till_done(wait_background_tasks=True)
     assert [p["value"] for t, p in mqtt.published[before:] if t == onoff_topic] == [0]
+
+
+TRACKER = "device_tracker.phone"
+HERE = {"source_type": "gps", "latitude": 57.708870, "longitude": 11.974560, "gps_accuracy": 12}
+
+
+def _tracker_functions(lynx: LynxData) -> dict[str, dict[str, Any]]:
+    return {f["meta"].get("ha.part", ""): f for f in lynx.functions[IID] if f["meta"].get("ha.entity_id") == TRACKER}
+
+
+def _positions(mqtt: FakeMqtt) -> list[tuple[Any, Any]]:
+    """(latitude, longitude) pairs sent, matched by timestamp."""
+    lat = {p["timestamp"]: p["value"] for t, p in mqtt.published if t.endswith("/device_tracker/phone/latitude")}
+    lon = {p["timestamp"]: p["value"] for t, p in mqtt.published if t.endswith("/device_tracker/phone/longitude")}
+    assert lat.keys() == lon.keys()  # always sent together, with the same timestamp
+    return [(lat[ts], lon[ts]) for ts in sorted(lat)]
+
+
+async def test_device_tracker_position(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+    lynx: LynxData,
+) -> None:
+    """A GPS tracker becomes zone + latitude + longitude, the types a map widget draws a track from."""
+    _labelled(hass, _label(hass), "device_tracker", "phone")
+    hass.states.async_set(TRACKER, "home", HERE)
+    mqtt = await _setup(hass, config_entry, mock_mqtt)
+    functions = _tracker_functions(lynx)
+    assert {p: f["type"] for p, f in functions.items()} == {"zone": "text", "latitude": "latitude", "longitude": "longitude"}
+    assert _positions(mqtt) == [(57.70887, 11.97456)]
+
+    # a few metres: not sent
+    hass.states.async_set(TRACKER, "home", {**HERE, "latitude": 57.708900})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_positions(mqtt)) == 1
+    # an imprecise fix: not sent
+    hass.states.async_set(TRACKER, "not_home", {**HERE, "latitude": 57.75, "gps_accuracy": 2000})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_positions(mqtt)) == 1
+    zone = [p["value"] for t, p in mqtt.published if t.endswith("/device_tracker/phone/zone")]
+    assert zone == ["home", "not_home"]
+    # about 1 km away: sent
+    hass.states.async_set(TRACKER, "not_home", {**HERE, "latitude": 57.717870})
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert _positions(mqtt)[-1] == (57.71787, 11.97456)
+    # standing still: sent again after 15 minutes
+    later = time.time() + 16 * 60
+    hass.states.async_set(TRACKER, "not_home", {**HERE, "latitude": 57.717871}, timestamp=later)
+    await hass.async_block_till_done(wait_background_tasks=True)
+    assert len(_positions(mqtt)) == 3
+
+    # a report without coordinates does not delete the position functions (their history would be lost)
+    hass.states.async_set(TRACKER, "home", {"source_type": "gps"})
+    config_entry.runtime_data.exporter.schedule_reconcile(0)
+    await _later(hass, 1)
+    assert set(_tracker_functions(lynx)) == {"zone", "latitude", "longitude"}
+
+
+async def test_device_tracker_gets_position_functions_when_coordinates_arrive(
+    hass: HomeAssistant,
+    config_entry: MockConfigEntry,
+    export_client: MagicMock,
+    mock_mqtt: type[FakeMqtt],
+    lynx: LynxData,
+) -> None:
+    _labelled(hass, _label(hass), "device_tracker", "phone")
+    hass.states.async_set(TRACKER, "home", {"source_type": "gps"})
+    mqtt = await _setup(hass, config_entry, mock_mqtt)
+    assert set(_tracker_functions(lynx)) == {"zone"}
+
+    hass.states.async_set(TRACKER, "home", HERE)
+    await _later(hass, 5)
+    assert set(_tracker_functions(lynx)) == {"zone", "latitude", "longitude"}
+    assert _positions(mqtt) == [(57.70887, 11.97456)]

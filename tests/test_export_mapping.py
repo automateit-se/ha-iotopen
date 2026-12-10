@@ -466,3 +466,44 @@ def test_media_player_play():
     assert media_value("play", "paused", {"media_title": "Doorbell"}) == ("Doorbell", "")
     assert media_value("play", "idle", {"media_content_id": local + "x.mp3"}) == ("", "")
     assert media_value("play", "unavailable", {}) is None
+
+
+def test_device_tracker_functions():
+    from custom_components.iotopen.export_mapping import (
+        distance_m,
+        function_specs,
+        part_command,
+        part_value,
+        position_due,
+        tracker_parts,
+        tracker_position,
+    )
+
+    gps = {"latitude": 57.708870, "longitude": 11.974560, "gps_accuracy": 12, "source_type": "gps"}
+    assert tracker_parts(gps) == ["zone", "latitude", "longitude"]
+    assert tracker_parts({"source_type": "router"}) == ["zone"]
+    assert tracker_parts({}, keep=["latitude", "longitude"]) == ["zone", "latitude", "longitude"]
+
+    specs = {s.part: s for s in function_specs("device_tracker.phone", "Phone", gps, "src", language="sv")}
+    assert specs["zone"].type == "text" and specs["zone"].meta["name"] == "Phone Zon"
+    assert specs["latitude"].type == "latitude" and specs["longitude"].type == "longitude"
+    assert specs["latitude"].meta["topic_read"] == "obj/ha/device_tracker/phone/latitude"
+    assert all("topic_write" not in s.meta for s in specs.values())  # read-only
+
+    assert part_value("device_tracker.phone", "zone", "home", gps) == ("home", "home")
+    assert part_value("device_tracker.phone", "latitude", "home", gps) == (57.70887, "±12 m")
+    assert part_value("device_tracker.phone", "longitude", "home", gps) == (11.97456, "")
+    assert part_value("device_tracker.phone", "latitude", "unavailable", gps) is None
+    assert part_command("device_tracker.phone", "zone", "home") is None
+
+    # a fix that is too imprecise or out of range is not used
+    assert tracker_position({**gps, "gps_accuracy": 1500}) is None
+    assert tracker_position({"latitude": 91, "longitude": 0}) is None
+    assert tracker_position({"latitude": "x", "longitude": 0}) is None
+
+    # about 111 m per 0.001 degree of latitude
+    assert 110 < distance_m(57.708, 11.97, 57.709, 11.97) < 112
+    assert position_due(None, 57.7, 11.9, 0)
+    assert not position_due((57.70887, 11.97456, 0.0), 57.70890, 11.97456, 60)  # a few metres
+    assert position_due((57.70887, 11.97456, 0.0), 57.70987, 11.97456, 60)  # about 110 m
+    assert position_due((57.70887, 11.97456, 0.0), 57.70887, 11.97456, 15 * 60)  # still, but 15 min later
