@@ -23,26 +23,33 @@ Connects [IoT Open](https://iotopen.se) (Lynx) and Home Assistant in both direct
 
 ## Installation
 
-**You need:** Home Assistant 2025.2 or later with [HACS](https://hacs.xyz/docs/use/), and an IoT Open user (an API key
-is easiest) with access to the installations you want to connect.
+**You need:** Home Assistant 2025.2 or later, and an IoT Open user (an API key is easiest) with access to the
+installations you want to connect.
 
-There are two ways to install it. Choose **one**: HACS (recommended) or by hand.
+There are two ways to install it. Choose **one**: from the Marketplace or HACS (recommended), or by hand.
 
-### Option 1: with HACS (recommended)
+### Option 1: from the Marketplace or HACS (recommended)
 
-[HACS](https://hacs.xyz/) (Home Assistant Community Store) is an add-on store for integrations that are not built
-into Home Assistant. It installs and updates them for you. If you do not have it yet, follow
-[the HACS setup guide](https://hacs.xyz/docs/use/download/download/) first; it takes a few minutes.
+IoT Open is listed in the community catalog that the Marketplace and HACS share. It installs the integration and
+tells you when a new version is out; updating is one click.
 
-1. Click the first button above, or open HACS and search for **IoT Open**. Click *Download*.
+- **Home Assistant 2026.11 or newer:** the catalog is built in as the **Marketplace**, under *Settings → Marketplace*.
+  There is nothing to install first.
+- **Home Assistant 2026.10 or older:** the catalog is the [HACS](https://hacs.xyz/) add-on store. If you do not have it
+  yet, follow [the HACS setup guide](https://hacs.xyz/docs/use/download/download/) first.
+
+See [HACS and the Marketplace](https://hacs.xyz/docs/marketplace/) for how the two relate. Then:
+
+1. Open the Marketplace (or HACS), or click the first button above, and search for **IoT Open**. Click *Download*.
 2. Restart Home Assistant (*Settings → System → Restart*).
 3. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
 
-HACS also tells you when a new version is out, and updating is one click.
+If you already installed it with HACS and upgrade Home Assistant to 2026.11, the Marketplace takes over by itself:
+the integration stays installed and keeps getting updates.
 
-### Option 2: by hand, without HACS
+### Option 2: by hand
 
-Use this only if you do not have HACS:
+Use this only if you cannot use the Marketplace or HACS:
 
 1. Download `iotopen.zip` from the [latest release](https://github.com/automateit-se/ha-iotopen/releases/latest).
 2. Unpack it into `/config/custom_components/iotopen/` (for example with the *Samba share* or *Studio Code Server*

@@ -7,8 +7,9 @@ All notable changes to this project are documented here. The format follows
 
 ### Documentation
 
-- **Installation is easier to follow:** what you need, HACS step by step, manual install from the release zip
-  only for those without HACS, and a short quick start.
+- **Installation is easier to follow:** what you need, two clearly separate ways to install, and a short quick start.
+  It covers the Marketplace that replaces HACS from Home Assistant 2026.11, and HACS on older versions. The manual
+  install uses the release zip.
 
 ## 0.9.3
 
