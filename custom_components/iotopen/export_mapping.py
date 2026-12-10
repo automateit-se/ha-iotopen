@@ -16,6 +16,7 @@ IoT Open conventions:
 from __future__ import annotations
 
 import json
+import math
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
@@ -68,7 +69,16 @@ PART_MODE = "mode"
 PART_ACTION = "action"
 CLIMATE_PARTS = (PART_CURRENT, PART_TARGET, PART_MODE, PART_ACTION)
 CLIMATE_TARGET_TEMPERATURE = 1  # ClimateEntityFeature.TARGET_TEMPERATURE
-TOPIC_SUFFIXES = {ONOFF_SUFFIX, *MEDIA_PARTS, *CLIMATE_PARTS}
+DEVICE_TRACKER = "device_tracker"
+PART_ZONE = "zone"
+PART_LATITUDE = "latitude"
+PART_LONGITUDE = "longitude"
+TRACKER_PARTS = (PART_ZONE, PART_LATITUDE, PART_LONGITUDE)
+POSITION_PARTS = (PART_LATITUDE, PART_LONGITUDE)
+POSITION_MAX_ACCURACY = 500.0  # m: a fix less precise than this is not sent (it would make the trail jump)
+POSITION_MIN_MOVE = 25.0  # m: a new position is sent when the tracker moved at least this far ...
+POSITION_MAX_AGE = 15 * 60.0  # s: ... or when the last one sent is this old
+TOPIC_SUFFIXES = {ONOFF_SUFFIX, *MEDIA_PARTS, *CLIMATE_PARTS, *TRACKER_PARTS}
 
 # MediaPlayerEntityFeature bits (homeassistant.components.media_player)
 MP_PAUSE = 1
@@ -105,6 +115,10 @@ _PART_NAMES = {
         PART_PLAYING: "Uppspelning", PART_VOLUME: "Volym", PART_MUTE: "Mute", PART_STATE: "Status",
         PART_POWER: "På/av", PART_SOURCE: "Källa", PART_PLAY: "Spela upp",
     },
+}
+_TRACKER_NAMES = {
+    "en": {PART_ZONE: "Zone", PART_LATITUDE: "Latitude", PART_LONGITUDE: "Longitude"},
+    "sv": {PART_ZONE: "Zon", PART_LATITUDE: "Latitud", PART_LONGITUDE: "Longitud"},
 }
 _CLIMATE_NAMES = {
     "en": {PART_CURRENT: "Temperature", PART_TARGET: "Target temperature", PART_MODE: "Mode", PART_ACTION: "Action"},
@@ -346,15 +360,15 @@ def is_media_active(state: str | None) -> bool:
 
 
 def part_name(part: str, language: str | None = None, domain: str = MEDIA_PLAYER) -> str:
-    """Name suffix of a media player or thermostat function, in Swedish or English."""
-    table = _CLIMATE_NAMES if domain == CLIMATE else _PART_NAMES
+    """Name suffix of a media player, thermostat or tracker function, in Swedish or English."""
+    table = {CLIMATE: _CLIMATE_NAMES, DEVICE_TRACKER: _TRACKER_NAMES}.get(domain, _PART_NAMES)
     names = table["sv"] if (language or "").lower().startswith("sv") else table["en"]
     return names[part]
 
 
 def has_parts(entity_id: str) -> bool:
-    """Whether an entity becomes several functions (media player, thermostat)."""
-    return entity_id.split(".", 1)[0] in (MEDIA_PLAYER, CLIMATE)
+    """Whether an entity becomes several functions (media player, thermostat, device tracker)."""
+    return entity_id.split(".", 1)[0] in (MEDIA_PLAYER, CLIMATE, DEVICE_TRACKER)
 
 
 def climate_parts(attributes: dict[str, Any], keep: Iterable[str] = ()) -> list[str]:
@@ -382,7 +396,96 @@ def entity_parts(entity_id: str, attributes: dict[str, Any], keep: Iterable[str]
         return media_parts(attributes, keep)
     if domain == CLIMATE:
         return climate_parts(attributes, keep)
+    if domain == DEVICE_TRACKER:
+        return tracker_parts(attributes, keep)
     return []
+
+
+def tracker_parts(attributes: dict[str, Any], keep: Iterable[str] = ()) -> list[str]:
+    """Functions a device tracker gets: zone (always), and latitude + longitude when it reports coordinates
+    (a GPS tracker such as the companion app; a router tracker has none). ``keep`` as for :func:`media_parts`."""
+    kept = set(keep)
+    gps = _number(attributes.get("latitude")) is not None and _number(attributes.get("longitude")) is not None
+    return [p for p in TRACKER_PARTS if p == PART_ZONE or gps or p in kept]
+
+
+def tracker_position(attributes: dict[str, Any]) -> tuple[float, float, float | None] | None:
+    """(latitude, longitude, accuracy in m) of a device tracker, or ``None`` when it has no usable fix."""
+    lat = _number(attributes.get("latitude"))
+    lon = _number(attributes.get("longitude"))
+    if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    accuracy = _number(attributes.get("gps_accuracy"))
+    if accuracy is not None and accuracy > POSITION_MAX_ACCURACY:
+        return None
+    return lat, lon, accuracy
+
+
+def distance_m(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Great-circle distance in metres."""
+    p1, p2 = math.radians(lat1), math.radians(lat2)
+    dp, dl = p2 - p1, math.radians(lon2 - lon1)
+    a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
+    return 2 * 6371008.8 * math.asin(min(1.0, math.sqrt(a)))
+
+
+def position_due(
+    last: tuple[float, float, float] | None, lat: float, lon: float, now: float
+) -> bool:
+    """Whether a new position is worth sending: ``last`` is (latitude, longitude, time) of the one sent last.
+
+    Sent when the tracker moved at least ``POSITION_MIN_MOVE`` m or the last one is ``POSITION_MAX_AGE`` s old,
+    so a phone that reports every few seconds does not fill the history with the same spot.
+    """
+    if last is None:
+        return True
+    last_lat, last_lon, last_time = last
+    return now - last_time >= POSITION_MAX_AGE or distance_m(last_lat, last_lon, lat, lon) >= POSITION_MIN_MOVE
+
+
+def _tracker_spec(
+    entity_id: str,
+    name: str,
+    part: str,
+    attributes: dict[str, Any],
+    base: dict[str, str],
+    allow_control: bool,
+    language: str | None,
+) -> FunctionSpec:
+    """A tracker's functions are read-only. Latitude and longitude carry the types a map widget looks for."""
+    topic = f"{topic_for(entity_id)}/{part}"
+    meta = {
+        **base,
+        "name": f"{name} {part_name(part, language, DEVICE_TRACKER)}",
+        "topic_read": topic,
+        META_PART: part,
+    }
+    if part in POSITION_PARTS:
+        type_ = part
+        meta["unit"] = "°"
+    else:
+        type_ = "text"
+    meta[META_HA_TYPE] = type_
+    return FunctionSpec(entity_id=entity_id, type=type_, meta=meta)
+
+
+def tracker_value(part: str, state: str | None, attributes: dict[str, Any]) -> tuple[Any, str] | None:
+    """Value for one device tracker function. ``None`` when nothing should be published.
+
+    The zone also goes in ``msg`` (IoT Open's status API can return 0 for a text value); the latitude's
+    ``msg`` holds the accuracy, e.g. ``±12 m``.
+    """
+    if state is None or str(state).lower() in UNAVAILABLE_STATES:
+        return None
+    if part == PART_ZONE:
+        return str(state)[:255], str(state)[:255]
+    position = tracker_position(attributes)
+    if position is None:
+        return None
+    lat, lon, accuracy = position
+    if part == PART_LATITUDE:
+        return round(lat, 6), "" if accuracy is None else f"±{round(accuracy)} m"
+    return round(lon, 6), ""
 
 
 def is_parts_active(entity_id: str, state: str | None) -> bool:
@@ -471,15 +574,21 @@ def climate_command(part: str, value: Any) -> tuple[str, str, dict[str, Any]] | 
 
 def part_value(entity_id: str, part: str, state: str | None, attributes: dict[str, Any]) -> tuple[Any, str] | None:
     """Value of one function of a multi-function entity."""
-    if entity_id.split(".", 1)[0] == CLIMATE:
+    domain = entity_id.split(".", 1)[0]
+    if domain == CLIMATE:
         return climate_value(part, state, attributes)
+    if domain == DEVICE_TRACKER:
+        return tracker_value(part, state, attributes)
     return media_value(part, state, attributes)
 
 
 def part_command(entity_id: str, part: str, value: Any) -> tuple[str, str, dict[str, Any]] | None:
     """Command on one function of a multi-function entity."""
-    if entity_id.split(".", 1)[0] == CLIMATE:
+    domain = entity_id.split(".", 1)[0]
+    if domain == CLIMATE:
         return climate_command(part, value)
+    if domain == DEVICE_TRACKER:
+        return None  # read-only
     return media_command(part, value)
 
 
@@ -556,7 +665,7 @@ def function_specs(
         base["device_id"] = str(iot_device_id)
     if attributes.get("device_class"):
         base[META_DEVICE_CLASS] = str(attributes["device_class"])
-    build = _climate_spec if entity_id.split(".", 1)[0] == CLIMATE else _media_spec
+    build = {CLIMATE: _climate_spec, DEVICE_TRACKER: _tracker_spec}.get(entity_id.split(".", 1)[0], _media_spec)
     specs = [
         build(entity_id, name, part, attributes, base, allow_control, language)
         for part in entity_parts(entity_id, attributes, keep_parts)

@@ -272,6 +272,30 @@ A thermostat (`climate`) becomes up to four functions on the same IoT Open devic
   (*Temperatur*, *Börvärde*, *Läge*, *Drift*).
 - The IoT Open Dashboard (0.12.0 or later) shows the four functions as one thermostat widget.
 
+### Device trackers (positions)
+
+A device tracker (`device_tracker`, for example a phone with the Home Assistant Companion app) becomes up to three
+read-only functions on the same IoT Open device, on `obj/ha/device_tracker/<object_id>/<part>`:
+
+| Function | Type | Topic | Value |
+|---|---|---|---|
+| *&lt;name&gt; Zone* | text | `…/zone` | `home`, `not_home` or the zone's name, also in `msg` |
+| *&lt;name&gt; Latitude* | `latitude` | `…/latitude` | degrees, e.g. `57.70887`; `msg` holds the accuracy, e.g. `±12 m` |
+| *&lt;name&gt; Longitude* | `longitude` | `…/longitude` | degrees, e.g. `11.97456` |
+
+- *Zone* is always created. *Latitude* and *Longitude* are created when the tracker reports coordinates (a GPS
+  tracker; a router tracker has none), and kept when a later report has none, so their history is not lost.
+- Latitude and longitude are sent together, with the same timestamp. A new position is sent when the tracker has
+  moved at least 25 m, or the last one sent is 15 minutes old, so a phone that reports often does not fill the
+  history with the same spot. A fix less precise than 500 m is not sent.
+- The IoT Open Dashboard's *Map (Tracker)* widget draws a track from a `latitude` and a `longitude` function on the
+  same device: add the widget and tick the device.
+- The names are in Swedish when Home Assistant's language is Swedish (*Zon*, *Latitud*, *Longitud*).
+- In the Companion app, location needs *Background location* on (*Settings → Companion app → Manage sensors*) and
+  the location permission *Allow all the time*.
+- A position is personal data: everyone with access to the installation in IoT Open can see where the device has
+  been.
+
 [`examples/wall-display`](examples/wall-display) is a Home Assistant dashboard for a wall display (lights,
 thermostats, doors, Sonos) made with Home Assistant's own cards, and shows how the same entities appear in IoT Open.
 

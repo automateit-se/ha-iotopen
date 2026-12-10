@@ -5,6 +5,15 @@ All notable changes to this project are documented here. The format follows
 
 ## Unreleased
 
+## 0.10.0
+
+### Added
+
+- **Positions from device trackers.** A labelled device tracker, for example a phone with the Companion app,
+  becomes *Zone*, *Latitude* and *Longitude* functions on its IoT Open device, so the IoT Open Dashboard's map widget
+  can draw its track. A new position is sent when it has moved at least 25 m or every 15 minutes, and imprecise
+  fixes are skipped. The zone function replaces the earlier single function of a device tracker.
+
 ## 0.9.4
 
 ### Documentation

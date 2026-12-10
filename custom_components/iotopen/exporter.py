@@ -44,6 +44,7 @@ from .const import DOMAIN, EXPORT_TRANSPORT_CLOUD, EXPORT_TRANSPORT_LOCAL
 from .media_files import media_list_meta, scan_media
 from .export_mapping import (
     CLIMATE,
+    DEVICE_TRACKER,
     MEDIA_PLAYER,
     META_ENTITY_ID,
     META_HA_DEVICE_ID,
@@ -51,6 +52,7 @@ from .export_mapping import (
     ONOFF_SUFFIX,
     PART_PLAY,
     PART_SOURCE,
+    POSITION_PARTS,
     PART_VOLUME,
     PRESS_DOMAINS,
     FunctionSpec,
@@ -71,9 +73,11 @@ from .export_mapping import (
     match_source,
     part_command,
     part_value,
+    position_due,
     meta_differs,
     press_value,
     topic_suffix,
+    tracker_position,
 )
 from .pyiotopen import (
     Device,
@@ -155,6 +159,7 @@ class IoTOpenExporter:
         self.transport = transport
         self.exported: dict[str, list[FunctionSpec]] = {}
         self._last_sent: dict[str, tuple[Any, str]] = {}  # topic -> (value, msg) for deduplicated parts
+        self._last_position: dict[str, tuple[float, float, float]] = {}  # tracker -> (lat, lon, time) sent last
         self._volume_timers: dict[str, CALLBACK_TYPE] = {}
         self._lock = asyncio.Lock()
         self._timer: CALLBACK_TYPE | None = None
@@ -564,9 +569,13 @@ class IoTOpenExporter:
             if entity_id.split(".", 1)[0] == CLIMATE:
                 attrs.setdefault("temperature_unit", self.hass.config.units.temperature_unit)
             keep_parts: set[str] = set()
-            if has_parts(entity_id) and not is_parts_active(entity_id, state.state if state else None):
+            if has_parts(entity_id) and (
+                entity_id.split(".", 1)[0] == DEVICE_TRACKER
+                or not is_parts_active(entity_id, state.state if state else None)
+            ):
                 # off or unavailable players (and unavailable thermostats) may report fewer features or
-                # attributes: only add functions, never delete
+                # attributes, and a tracker may report a zone without coordinates: only add functions, never
+                # delete (that would lose their history)
                 keep_parts = {part for eid, part in own_fns if eid == entity_id and part}
                 if entry is not None and "supported_features" not in attrs:
                     attrs["supported_features"] = entry.supported_features
@@ -675,6 +684,13 @@ class IoTOpenExporter:
         entity_id = event.data["entity_id"]
         new_state = event.data["new_state"]
         if (
+            entity_id.split(".", 1)[0] == DEVICE_TRACKER
+            and new_state is not None
+            and not set(entity_parts(entity_id, dict(new_state.attributes)))
+            <= {s.part for s in self.exported.get(entity_id, [])}
+        ):
+            self.schedule_reconcile()  # the tracker started reporting coordinates
+        elif (
             has_parts(entity_id)
             and new_state is not None
             and is_parts_active(entity_id, new_state.state)
@@ -701,7 +717,14 @@ class IoTOpenExporter:
         timestamp = state.last_updated.timestamp()
         domain = entity_id.split(".", 1)[0]
         attrs = dict(state.attributes)
+        position_due_now = domain == DEVICE_TRACKER and self._position_due(entity_id, attrs, timestamp, force)
         for spec in specs:
+            if spec.part in POSITION_PARTS and domain == DEVICE_TRACKER:
+                # latitude and longitude go together, with the same timestamp, so a map pairs them
+                converted = part_value(entity_id, spec.part, state.state, attrs)
+                if position_due_now and converted is not None:
+                    self._send(spec.topic_read, converted, timestamp)
+                continue
             if spec.part:
                 converted = part_value(entity_id, spec.part, state.state, attrs)
                 if converted is None:
@@ -740,6 +763,17 @@ class IoTOpenExporter:
                 converted = export_value(domain, state.state)
                 if converted is not None:
                     self._send(spec.topic_read, converted, timestamp)
+
+    def _position_due(self, entity_id: str, attrs: dict[str, Any], timestamp: float, force: bool) -> bool:
+        """Whether the tracker's position is sent now (and remember it when it is)."""
+        position = tracker_position(attrs)
+        if position is None:
+            return False
+        lat, lon, _ = position
+        if not force and not position_due(self._last_position.get(entity_id), lat, lon, timestamp):
+            return False
+        self._last_position[entity_id] = (lat, lon, timestamp)
+        return True
 
     @callback
     def _debounce_level(self, topic: str, converted: tuple[Any, str], timestamp: float) -> None:
