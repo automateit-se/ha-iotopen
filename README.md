@@ -30,6 +30,10 @@ There are two ways to install it. Choose **one**: HACS (recommended) or by hand.
 
 ### Option 1: with HACS (recommended)
 
+[HACS](https://hacs.xyz/) (Home Assistant Community Store) is an add-on store for integrations that are not built
+into Home Assistant. It installs and updates them for you. If you do not have it yet, follow
+[the HACS setup guide](https://hacs.xyz/docs/use/download/download/) first; it takes a few minutes.
+
 1. Click the first button above, or open HACS and search for **IoT Open**. Click *Download*.
 2. Restart Home Assistant (*Settings → System → Restart*).
 3. Click the second button above, or go to *Settings → Devices & services → Add integration → IoT Open*.
